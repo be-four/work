@@ -52,7 +52,7 @@ class MainActivity:ComponentActivity(){
   Scaffold(containerColor=Ink,bottomBar={NavigationBar{listOf("World","People","Society","Journal","Settings").forEach{t->NavigationBarItem(selected=tab==t,onClick={tab=t},icon={Text(t.take(1),fontWeight=FontWeight.Bold)},label={Text(t,fontSize=10.sp)})}}}){padding->
    Column(Modifier.padding(padding).padding(horizontal=14.dp).fillMaxSize()){
     Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
-     Column(Modifier.weight(1f)){Text("C I V I L I S",fontWeight=FontWeight.Bold,fontSize=24.sp,color=Accent);Text("PURE AI EXPERIMENT  /  2.1",fontSize=10.sp,color=Color.Gray)}
+     Column(Modifier.weight(1f)){Text("C I V I L I S",fontWeight=FontWeight.Bold,fontSize=24.sp,color=Accent);Text("PURE AI EXPERIMENT  /  2.1.1",fontSize=10.sp,color=Color.Gray)}
      FilterChip(selected=god,onClick={god=!god},label={Text(if(god)"God mode" else "Observer")})
     }
     if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
