@@ -40,6 +40,6 @@ export function createCitizen(id,sex){const d=design(id,sex),root=new T.Group();
  root.scale.setScalar(d.height);return {root,body,head,arms,legs,design:d};
 }
 export function animateCitizen(rig,action,moving,t,age){const gait=moving?Math.sin(t*8+rig.design.id*.8):0;rig.body.position.y=moving?Math.abs(gait)*.035:Math.sin(t*1.8+rig.design.id)*.006;rig.root.scale.setScalar(rig.design.height*(age<12?.62+Math.max(0,age)*.028:1));
- rig.body.rotation.x=action==='gather'||action==='farm'?.22:action==='rest'?.06:0;rig.head.rotation.y=action==='socialize'?Math.sin(t*2)*.20:0;
+ rig.body.rotation.x=action==='gather'||action==='farm'?.22:action==='rest'?.06:0;rig.head.rotation.y=(action==='socialize'||action==='speak')?Math.sin(t*2)*.20:0;
  for(let i=0;i<2;i++){let s=i===0?-1:1;rig.legs[i].rotation.x=gait*s*.49;rig.arms[i].rotation.x=-gait*s*.40+(action==='gather'||action==='build'||action==='farm'?-.44+Math.sin(t*5+i)*.22:action==='eat'||action==='drink'?-.65:0)}
 }
