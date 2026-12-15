@@ -14,13 +14,15 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
       - name: Python world, persistence and agent decision tests
         run: |
           python -m unittest discover -s tests -v
-          PYTHONPATH=app/src/main/python python -c "from civilis import World; import json; w=World(); [w.step() for _ in range(12)]; print(json.dumps(w.snapshot()))" > tests/world-fixture.json
+          PYTHONPATH=app/src/main/python python -c "from civilis import new_experiment,TECH; import json,pure_agents as p; w=new_experiment(); [p.apply(w,a,dict(action='gather',resource='wood',goal='Explore',reason='Mock test response',reflection='Test'),TECH,'mock') for a in w.people]; p.finish_round(w); print(json.dumps(w.snapshot()))" > tests/world-fixture.json
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -64,11 +66,11 @@ jobs:
       - name: Verify APK assets and prepare artifacts
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/CIVILIS-2.0-arm64-debug.apk
-          (cd dist && sha256sum CIVILIS-2.0-arm64-debug.apk > SHA256SUMS.txt)
+          cp app/build/outputs/apk/debug/app-debug.apk dist/CIVILIS-2.1-arm64-debug.apk
+          (cd dist && sha256sum CIVILIS-2.1-arm64-debug.apk > SHA256SUMS.txt)
           python - <<'PY'
           import zipfile
-          with zipfile.ZipFile('dist/CIVILIS-2.0-arm64-debug.apk') as z:
+          with zipfile.ZipFile('dist/CIVILIS-2.1-arm64-debug.apk') as z:
               names=set(z.namelist())
               for f in ('index.html','world.js','citizens.js','environment.js','geography.js','vendor/three.module.js'):
                   assert 'assets/studio/'+f in names,f
@@ -77,9 +79,9 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: CIVILIS-2.0-debug-apk
+          name: CIVILIS-2.1-debug-apk
           path: |
-            dist/CIVILIS-2.0-arm64-debug.apk
+            dist/CIVILIS-2.1-arm64-debug.apk
             dist/SHA256SUMS.txt
           if-no-files-found: error
       - name: Commit bundled runtime and retired assets after validation
@@ -89,11 +91,14 @@ jobs:
           git add app/src/main/assets/studio/vendor assets/studio-citizens
           if ! git diff --cached --quiet; then git commit -m "Bundle validated Three.js runtime and retire legacy renderer [skip ci]"; fi
           git push origin HEAD:"${GITHUB_REF_NAME}"
-          git archive --format=zip --output=dist/CIVILIS-2.0-source.zip HEAD
+          git archive --format=zip --output=dist/CIVILIS-2.1-source.zip HEAD
       - uses: actions/upload-artifact@v4
         with:
-          name: CIVILIS-2.0-source
-          path: dist/CIVILIS-2.0-source.zip
+          name: CIVILIS-2.1-source
+          path: dist/CIVILIS-2.1-source.zip
       - name: Promote validated rebuild to main without force
         if: github.ref_name == 'civilis-studio-rebuild'
-        run: git push origin HEAD:main
+        run: |
+          git fetch origin main
+          git merge-base --is-ancestor origin/main HEAD
+          git push origin HEAD:main
