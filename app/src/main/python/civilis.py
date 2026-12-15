@@ -26,7 +26,7 @@ class World:
   self.seed=seed; self.day=0; self.next_id=50; self.weather='clear'
   self.people=[]; self.tiles={}; self.events=[]; self.groups={}; self.tech=[]
   self.history=[]; self.births=0; self.deaths=0; self.lexicon={}
-  self.ai_calls=0; self.ai_status='Offline'; self.ai_cursor=0
+  self.ai_calls=0; self.ai_status='Offline'; self.ai_cursor=0; self.pending={}; self.trade_count=0; self.disasters=[]
   self.buildings=[]; self.market={k:1.0 for k in RES}
   for z in range(N):
    for x in range(N):
@@ -72,6 +72,7 @@ class World:
    if k not in self.tech: self.tech.append(k); self.log(p['name']+' discovered '+k)
  def act(self,p,a,others):
   if a not in ACTIONS: a=self.decide(p)
+  if p['age']<12 and a in ('govern','research','build','travel','trade'): a='rest' if p['energy']<60 else 'gather'
   p['action']=a; s=p['stock']; t=self.tile(p)
   if a=='gather':
    resource='water' if s['water']<2 else 'food' if s['food']<2 else self.rng.choice(RES)
@@ -96,6 +97,11 @@ class World:
    word=self.rng.choice(['ka','mu','ta','ro'])+self.rng.choice(['na','li','su','ke'])
    meaning=self.rng.choice(RES); self.lexicon.setdefault(word,meaning)
    self.remember(p,'Symbol '+word+' means '+self.lexicon[word])
+   if p['group']:
+    g=self.groups[p['group']]; customs=g.setdefault('customs',{})
+    theme=self.rng.choice(['river stewardship','ancestor remembrance','seasonal gathering','sky observation'])
+    customs[theme]=customs.get(theme,0)+1
+    g['belief']=max(customs,key=customs.get)
   elif a in ('socialize','trade','govern'):
    nearby=[q for q in others if q['id']!=p['id'] and q['alive'] and self.near(p,q)]
    if not nearby: self.move(p); return
@@ -113,6 +119,7 @@ class World:
     offer=max(RES,key=lambda r:s[r]); want=max(RES,key=lambda r:q['stock'][r]-s[r])
     if offer!=want and s[offer]>=2 and q['stock'][want]>=2:
      s[offer]-=1; q['stock'][offer]+=1; q['stock'][want]-=1; s[want]+=1
+     self.trade_count=getattr(self,'trade_count',0)+1
      self.market[want]=min(10,self.market[want]+.02); self.market[offer]=max(.2,self.market[offer]-.01)
      if 'currency' in p['knowledge']: p['wealth']+=.1; q['wealth']+=.1
    elif p['age']>=18:
@@ -124,11 +131,21 @@ class World:
      g=self.groups[p['group']]
      if self.day%30==0:
       members=[v for v in others if v['group']==p['group'] and v['alive']]
-      g['leader']=max(members,key=lambda v:sum(v['relations'].values()))['id']; g['law']='Protect shared water' if self.weather=='drought' else 'Share food'
+      votes=Counter()
+      for voter in members:
+       candidate=max(members,key=lambda v:voter['relations'].get(str(v['id']),0)+v['traits']['empathy']*3+v['traits']['ambition'])
+       votes[candidate['id']]+=1
+      g['leader']=votes.most_common(1)[0][0]; g['votes']=dict(votes); g['law']='Protect shared water' if self.weather=='drought' else 'Share food'
+      g.setdefault('constitution',['Leadership by vote','Shared resources protected','Trade by consent'])
      if s['food']>5: s['food']-=.1; g['treasury']+=.1
     elif p['group'] and q['group'] and p['group']!=q['group']:
      g=self.groups[p['group']]
-     if self.rng.random()<.25 and q['group'] not in g['alliances']: g['alliances'].append(q['group']); self.log(p['group']+' proposed alliance with '+q['group'])
+     other=self.groups[q['group']]
+     if self.rng.random()<.25 and q['group'] not in g['alliances'] and q['relations'].get(pid,0)>4:
+      g['alliances'].append(q['group']); other['alliances'].append(p['group']); self.log(p['group']+' agreed an alliance with '+q['group'])
+     elif self.weather=='drought' and t.get('water',0)<2 and q['group'] not in g['alliances']:
+      g['tension']=g.get('tension',0)+1; other['tension']=other.get('tension',0)+1
+      if g['tension']%5==0:self.log('Resource dispute involving '+p['group']+' and '+q['group'])
   if a!='rest': p['energy']=clamp(p['energy']-4)
  def step(self,advice=None):
   self.day+=1; people=self.alive(); self.rng.shuffle(people)
@@ -137,10 +154,18 @@ class World:
   for t in self.tiles.values():
    t['food']=min(30,t['food']+(.025 if self.weather=='drought' else .12))
    t['wood']=min(30,t['wood']+.035); t['water']=min(100,t['water']+(.02 if self.weather=='drought' else .35))
+  if self.day%90==0 and self.rng.random()<.4:
+   event=self.rng.choice(['flood','wildfire','illness']); self.disasters=(getattr(self,'disasters',[])+[{'day':self.day,'type':event}])[-30:]; self.log('Natural event: '+event)
+   for p in people:
+    if self.rng.random()<.08:
+     p['health']=clamp(p['health']-8)
+     if event=='wildfire':self.tile(p)['wood']*=.5
+     if event=='flood':self.tile(p)['food']*=.5
+  pending=getattr(self,'pending',{}); self.pending={}
   for p in people:
    if not p['alive']: continue
    p['age']+=1/365; p['hunger']=clamp(p['hunger']+6); p['thirst']=clamp(p['thirst']+9)
-   choice=(advice or {}).get(p['id'],self.decide(p))
+   choice=(advice or {}).get(p['id'],pending.get(str(p['id']),self.decide(p)))
    self.act(p,choice,people)
    stress=(p['hunger']>85)+(p['thirst']>85)+(p['energy']<5)
    p['health']=clamp(p['health']-stress*3+(.6 if not stress else 0))
@@ -158,7 +183,7 @@ class World:
   if self.day%10==0: self.history=(self.history+[{'day':self.day,'population':count,'wealth':sum(p['wealth'] for p in people),'food':round(sum(p['stock']['food'] for p in people),1)}])[-365:]
  def snapshot(self):
   alive=self.alive()
-  return {'day':self.day,'weather':self.weather,'population':len(alive),'births':self.births,'deaths':self.deaths,'citizens':alive,'groups':self.groups,'technology':self.tech,'events':self.events[-60:],'buildings':self.buildings,'history':self.history,'lexicon':self.lexicon,'market':self.market,'resources':{k:round(sum(t[k] for t in self.tiles.values()),1) for k in RES},'ai_calls':self.ai_calls,'ai_status':self.ai_status}
+  return {'day':self.day,'weather':self.weather,'population':len(alive),'births':self.births,'deaths':self.deaths,'citizens':alive,'groups':self.groups,'technology':self.tech,'events':self.events[-60:],'buildings':self.buildings,'history':self.history,'lexicon':self.lexicon,'market':self.market,'resources':{k:round(sum(t[k] for t in self.tiles.values()),1) for k in RES},'ai_calls':self.ai_calls,'ai_status':self.ai_status,'trade_count':getattr(self,'trade_count',0),'disasters':getattr(self,'disasters',[])}
  def save(self,path):
   data={k:v for k,v in self.__dict__.items() if k!='rng'}
   data['random_state']=self.rng.getstate()
@@ -215,7 +240,8 @@ def think():
    if target:
     target['goal']=str(result.get('goal','Survive'))[:120]
     _world.remember(target,'Gemini: '+str(result.get('reason',''))[:150])
-    if result['action'] in ACTIONS: _world.act(target,result['action'],_world.alive())
+    if result['action'] in ACTIONS:
+     _world.pending=getattr(_world,'pending',{}); _world.pending[str(ident)]=result['action']
 def intervene(kind,target,value,path):
  with _lock:
   if kind=='weather' and value in ('clear','rain','drought','storm'): _world.weather=value
