@@ -19,12 +19,17 @@ try{
    assert.ok(sample.colors>=4,JSON.stringify(sample));assert.ok(Math.abs(sample.w-sample.vw)<1&&Math.abs(sample.h-sample.vh)<1,JSON.stringify(sample));
  }
  await assertPixels();
+ async function verifyScreenshot(file){
+   const png=await page.screenshot({path:file});
+   const stats=await page.evaluate(async(base64)=>{const img=new Image();img.src='data:image/png;base64,'+base64;await img.decode();const c=document.createElement('canvas');c.width=img.width;c.height=img.height;const ctx=c.getContext('2d');ctx.drawImage(img,0,0);const d=ctx.getImageData(Math.floor(c.width*.15),Math.floor(c.height*.15),Math.floor(c.width*.7),Math.floor(c.height*.55)).data;const colors=new Set();for(let i=0;i<d.length;i+=64)colors.add((d[i]>>4)*256+(d[i+1]>>4)*16+(d[i+2]>>4));return colors.size},png.toString('base64'));
+   assert.ok(stats>=5,'Visible screenshot is blank: '+file+' colors='+stats);
+ }
  for(const mode of ['Orbit','Aerial','Ground','Citizen']){
   await page.evaluate(m=>window.Civilis.setMode(m),mode);await page.waitForTimeout(1300);
   await assertPixels();const s=await page.evaluate(()=>window.Civilis.debug());assert.equal(s.mode,mode);assert.equal(s.agents,50);assert.equal(s.renderErrors,0);assert.ok(s.cameraClearance>.20,JSON.stringify(s));assert.ok(s.camera.every(Number.isFinite));assert.ok(s.camera[1]>s.target[1]);assert.ok(s.drawCalls>3);assert.ok(s.terrain>100000);
-  await page.screenshot({path:'dist/visual-tests/'+mode.toLowerCase()+'.png'});console.log(mode,JSON.stringify({camera:s.camera,clearance:s.cameraClearance,drawCalls:s.drawCalls,triangles:s.triangles}));
+  await verifyScreenshot('dist/visual-tests/'+mode.toLowerCase()+'.png');console.log(mode,JSON.stringify({camera:s.camera,clearance:s.cameraClearance,drawCalls:s.drawCalls,triangles:s.triangles}));
  }
- await page.setViewportSize({width:393,height:420});await assertPixels();await page.evaluate(()=>window.Civilis.setPresentation('Direct'));await assertPixels();await page.screenshot({path:'dist/visual-tests/direct.png'});await page.evaluate(()=>window.Civilis.setPresentation('Compatible'));await assertPixels();const d=await page.evaluate(()=>window.Civilis.debug());assert.equal(d.founders.length,50);assert.equal(new Set(d.founders.map(x=>JSON.stringify(x))).size,50);
+ await page.setViewportSize({width:393,height:420});await assertPixels();await page.evaluate(()=>window.Civilis.setPresentation('Direct'));await assertPixels();await verifyScreenshot('dist/visual-tests/direct.png');await page.evaluate(()=>window.Civilis.setPresentation('Compatible'));await assertPixels();const d=await page.evaluate(()=>window.Civilis.debug());assert.equal(d.founders.length,50);assert.equal(new Set(d.founders.map(x=>JSON.stringify(x))).size,50);
  await page.evaluate(()=>window.Civilis.select(25,true));assert.equal(await page.evaluate(()=>window.selectedFromScene),25);
  await page.evaluate(f=>window.Civilis.receive({...f,citizens:f.citizens.slice(0,49)},'Aerial',0,'Low'),fixture);await page.waitForFunction(()=>window.Civilis.debug().agents===49);
  assert.deepEqual(errors,[]);console.log('Browser integration: Python state → Three.js → camera modes → selection → removal passed.');
