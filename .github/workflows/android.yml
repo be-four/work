@@ -11,6 +11,12 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Archive committed source
+        run: git archive --format=zip --output=CIVILIS-1.0-source.zip HEAD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CIVILIS-source
+          path: CIVILIS-1.0-source.zip
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -20,8 +26,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
-      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Install required SDK packages using runner SDK
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -path "*/bin/sdkmanager" | sort -V | tail -1)"; fi
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
@@ -32,16 +41,10 @@ jobs:
           mkdir -p dist
           cp app/build/outputs/apk/debug/app-debug.apk dist/CIVILIS-1.0-arm64-debug.apk
           (cd dist && sha256sum CIVILIS-1.0-arm64-debug.apk > SHA256SUMS.txt)
-          git archive --format=zip --output=dist/CIVILIS-1.0-source.zip HEAD
       - uses: actions/upload-artifact@v4
         with:
           name: CIVILIS-debug-apk
           path: |
             dist/CIVILIS-1.0-arm64-debug.apk
             dist/SHA256SUMS.txt
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: CIVILIS-source
-          path: dist/CIVILIS-1.0-source.zip
           if-no-files-found: error
