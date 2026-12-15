@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   studio:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -31,6 +31,8 @@ jobs:
           cp node_modules/three/build/three*.js app/src/main/assets/studio/vendor/
           cp node_modules/three/LICENSE app/src/main/assets/studio/vendor/LICENSE
           for file in app/src/main/assets/studio/*.js; do node --input-type=module --check < "$file"; done
+      - name: Export and validate 50 individual character GLBs
+        run: node --experimental-default-type=module tests/export-studio-citizens.mjs
       - name: Install headless WebGL test browser
         run: npx playwright install --with-deps chromium
       - name: Test live world and capture all camera modes
@@ -84,7 +86,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add app/src/main/assets/studio/vendor
+          git add app/src/main/assets/studio/vendor assets/studio-citizens
           if ! git diff --cached --quiet; then git commit -m "Bundle validated Three.js runtime and retire legacy renderer [skip ci]"; fi
           git push origin HEAD:"${GITHUB_REF_NAME}"
           git archive --format=zip --output=dist/CIVILIS-2.0-source.zip HEAD
