@@ -52,7 +52,7 @@ class MainActivity:ComponentActivity(){
   Scaffold(containerColor=Ink,bottomBar={NavigationBar{listOf("World","People","Society","Journal","Settings").forEach{t->NavigationBarItem(selected=tab==t,onClick={tab=t},icon={Text(t.take(1),fontWeight=FontWeight.Bold)},label={Text(t,fontSize=10.sp)})}}}){padding->
    Column(Modifier.padding(padding).padding(horizontal=14.dp).fillMaxSize()){
     Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
-     Column(Modifier.weight(1f)){Text("C I V I L I S",fontWeight=FontWeight.Bold,fontSize=24.sp,color=Accent);Text("STUDIO REBUILD  /  2.0",fontSize=10.sp,color=Color.Gray)}
+     Column(Modifier.weight(1f)){Text("C I V I L I S",fontWeight=FontWeight.Bold,fontSize=24.sp,color=Accent);Text("PURE AI EXPERIMENT  /  2.1",fontSize=10.sp,color=Color.Gray)}
      FilterChip(selected=god,onClick={god=!god},label={Text(if(god)"God mode" else "Observer")})
     }
     if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
@@ -60,13 +60,14 @@ class MainActivity:ComponentActivity(){
     when(tab){
      "World"->{
       Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Metric("DAY",state.optInt("day").toString());Metric("PEOPLE",state.optInt("population").toString());Metric("WEATHER",state.optString("weather"))}
+      Text("AI round: "+state.optInt("round_done")+"/"+state.optInt("round_total")+" · "+state.optString("ai_status"),fontSize=11.sp,color=Accent,maxLines=2)
       Spacer(Modifier.height(8.dp))
       AndroidView(factory={ctx->StudioView(ctx,{id->selected=id},{msg->sceneStatus=msg})},update={it.updateWorld(state,camera,selected,quality)},onRelease={it.release()},modifier=Modifier.fillMaxWidth().weight(1f))
       if(sceneStatus!="Three.js renderer ready")Text(sceneStatus,fontSize=10.sp,color=Color.Gray,maxLines=2)
       val tracked=state.optJSONArray("citizens").objects().firstOrNull{it.optInt("id")==selected}
       if(tracked!=null)Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(tracked.optString("name")+" · "+tracked.optString("action"),fontSize=13.sp,color=Accent);Text(tracked.optJSONObject("activity")?.optString("status")?:"Awaiting first decision",fontSize=10.sp,maxLines=2)};TextButton(onClick={tab="People"}){Text("Inspect")}}
       Row(Modifier.horizontalScroll(rememberScrollState())){listOf("Orbit","Aerial","Ground","Citizen").forEach{v->FilterChip(selected=camera==v,onClick={camera=v},label={Text(v)},modifier=Modifier.padding(end=5.dp))}}
-      Row(verticalAlignment=Alignment.CenterVertically){Button(onClick={if(running)WorldStore.pause() else WorldStore.running.value=true}){Text(if(running)"Pause" else "Run")};Spacer(Modifier.width(12.dp));Text("Clock "+String.format("%.1f",speed)+" d/s",fontSize=12.sp);Slider(value=speed,onValueChange={WorldStore.speed.value=it},valueRange=.25f..10f,modifier=Modifier.weight(1f))}
+      Row(verticalAlignment=Alignment.CenterVertically){Button(onClick={if(running)WorldStore.pause() else WorldStore.running.value=true}){Text(if(running)"Pause" else "Run")};Spacer(Modifier.width(12.dp));Text("Polling "+String.format("%.1f",speed),fontSize=12.sp);Slider(value=speed,onValueChange={WorldStore.speed.value=it},valueRange=.25f..10f,modifier=Modifier.weight(1f))}
       if(god)Row(Modifier.horizontalScroll(rememberScrollState())){listOf("clear","rain","drought","storm").forEach{v->OutlinedButton(onClick={WorldStore.intervene("weather","",v)},modifier=Modifier.padding(end=4.dp)){Text(v)}};OutlinedButton(onClick={WorldStore.intervene("resource","food","5")}){Text("+ Food")}}
      }
      "People"->{
@@ -76,8 +77,8 @@ class MainActivity:ComponentActivity(){
         Text("Age "+p.optDouble("age").toInt()+"   •   "+p.optString("sex")+"   •   "+p.optString("action"))
         Text("Goal: "+p.optString("goal"));Text("Clan: "+p.optString("group").ifBlank{"Independent"})
         Text("Grid "+p.optInt("x")+", "+p.optInt("z")+" · ID "+p.optInt("id"))
-        p.optJSONObject("activity")?.let{a->Text("LATEST VERIFIED ACTION",color=Accent,fontWeight=FontWeight.Bold,fontSize=11.sp);Text(a.optString("source")+" · "+a.optString("action"));Text(a.optString("reason"),fontSize=12.sp);Text(a.optString("status"),fontSize=12.sp)}
-        Text("Recent action trace",color=Accent)
+        p.optJSONObject("activity")?.let{a->Text("LATEST VERIFIED ACTION",color=Accent,fontWeight=FontWeight.Bold,fontSize=11.sp);Text(a.optString("source")+" · "+a.optString("action"));Text(a.optString("model"),fontSize=11.sp);Text(a.optString("reason"),fontSize=12.sp);Text(a.optString("status"),fontSize=12.sp)}
+        Text("Reflection: "+p.optString("reflection"),fontSize=12.sp);Text("Messages",color=Accent);p.optJSONArray("messages").objects().takeLast(6).forEach{m->Text("From #"+(m.optInt("from")+1)+": "+m.optString("message"),fontSize=11.sp)};Text("Recent action trace",color=Accent)
         p.optJSONArray("trace").objects().takeLast(12).reversed().forEach{a->Text("Day "+a.optInt("day")+" · "+a.optString("source")+" · "+a.optString("action"),fontSize=11.sp,fontWeight=FontWeight.Medium);Text(a.optString("status"),fontSize=11.sp)}
         listOf("health","hunger","thirst","energy").forEach{k->Text(k.replaceFirstChar{it.uppercase()}+" "+p.optDouble(k).toInt());LinearProgressIndicator(progress={p.optDouble(k).toFloat()/100f},modifier=Modifier.fillMaxWidth())}
         Text("Inventory: "+p.optJSONObject("stock").toString());Text("Traits: "+p.optJSONObject("traits").toString());Text("Knowledge: "+p.optJSONArray("knowledge").strings().joinToString())
@@ -98,14 +99,14 @@ class MainActivity:ComponentActivity(){
      }
      "Journal"->LazyColumn(verticalArrangement=Arrangement.spacedBy(6.dp)){items(state.optJSONArray("events").objects().reversed()){v->Block("DAY "+v.optInt("day")){Text(v.optString("text"))}}}
      "Settings"->LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp)){
-      item{Block("GEMINI INTELLIGENCE"){Text("Status: "+state.optString("ai_status"));Text("Session requests: "+state.optInt("ai_calls"));Text("Gemini advises rotating citizens. Every action is checked against physical needs and available resources.");Text("Select a profile; no automatic quota bypass. Verify model prices in AI Studio before running.")}}
-      items((0..2).toList()){i->ProfileEditor(i)}
+      item{Block("GEMINI INTELLIGENCE"){Text("Status: "+state.optString("ai_status"));Text("Daily requests: "+state.optInt("ai_calls"));Text("Pure Gemini only. No offline decisions. All living round participants must receive a model response before the next day.");Text("Five encrypted profiles; select one explicitly. No automatic quota bypass. Verify model prices in AI Studio before running.")}}
+      items((0..4).toList()){i->ProfileEditor(i)}
       item{Block("SIMULATION"){Row(verticalAlignment=Alignment.CenterVertically){Text("Background execution",Modifier.weight(1f));Switch(checked=background,onCheckedChange={v->if(v){val intent=Intent(this@MainActivity,WorldService::class.java);if(Build.VERSION.SDK_INT>=26)startForegroundService(intent)else startService(intent)}else stopService(Intent(this@MainActivity,WorldService::class.java))})};Row(verticalAlignment=Alignment.CenterVertically){Text("Ambient sound",Modifier.weight(1f));Switch(checked=audio,onCheckedChange={audio=it})};Text("Graphics");Row{listOf("Low","High","Ultra").forEach{q->FilterChip(selected=quality==q,onClick={quality=q},label={Text(q)},modifier=Modifier.padding(end=3.dp))}};OutlinedButton(onClick={reset=true}){Text("Reset world")}}}
      }
     }
    }
   }
-  if(reset)AlertDialog(onDismissRequest={reset=false},title={Text("Reset civilization?")},text={Text("Current local world will be replaced.")},confirmButton={TextButton(onClick={WorldStore.reset();reset=false}){Text("Reset")}},dismissButton={TextButton(onClick={reset=false}){Text("Cancel")}})
+  if(reset)AlertDialog(onDismissRequest={reset=false},title={Text("Reset civilization?")},text={Text("Current pure AI world will be replaced. Your older hybrid save remains separate.")},confirmButton={TextButton(onClick={WorldStore.reset();reset=false}){Text("Reset")}},dismissButton={TextButton(onClick={reset=false}){Text("Cancel")}})
  }
  @Composable private fun ProfileEditor(i:Int){
   val p=WorldStore.profiles;val scope=rememberCoroutineScope()
@@ -115,10 +116,10 @@ class MainActivity:ComponentActivity(){
   Block("API PROFILE "+(i+1)){
    OutlinedTextField(value=key,onValueChange={key=it},label={Text("API key (blank preserves saved key)")},visualTransformation=PasswordVisualTransformation(),singleLine=true,modifier=Modifier.fillMaxWidth())
    OutlinedTextField(value=model,onValueChange={model=it},label={Text("Model ID / custom model")},singleLine=true,modifier=Modifier.fillMaxWidth())
-   Row(Modifier.horizontalScroll(rememberScrollState())){listOf("gemini-2.5-flash-lite","gemini-2.5-flash").forEach{m->TextButton(onClick={model=m}){Text(m.removePrefix("gemini-"))}}}
+   Row(Modifier.horizontalScroll(rememberScrollState())){listOf("gemini-3.5-flash-lite","gemini-3.1-flash-lite","gemini-2.5-flash-lite","gemini-2.5-flash").forEach{m->TextButton(onClick={model=m}){Text(m.removePrefix("gemini-"))}}}
    OutlinedButton(enabled=!busy,onClick={busy=true;scope.launch{runCatching{WorldStore.models(key.ifBlank{p.key(i)})}.onSuccess{models=it.optJSONArray("models").strings();status=it.optString("status")}.onFailure{status="Connection failed"};busy=false}}){Text(if(busy)"Connecting…" else "Discover models")}
    if(models.isNotEmpty())Column(Modifier.heightIn(max=180.dp).verticalScroll(rememberScrollState())){models.forEach{m->TextButton(onClick={model=m}){Text(m)}}}
-   OutlinedTextField(value=budget,onValueChange={budget=it.filter(Char::isDigit).take(3)},label={Text("Session daily request cap 0–500")},modifier=Modifier.fillMaxWidth())
+   OutlinedTextField(value=budget,onValueChange={budget=it.filter(Char::isDigit).take(3)},label={Text("Global daily request cap 0–500")},modifier=Modifier.fillMaxWidth())
    Row{Button(onClick={runCatching{p.save(i,key.ifBlank{p.key(i)},model.trim());p.budget=(budget.toIntOrNull()?:50).coerceIn(0,500);p.selected=i;selected=i;WorldStore.configure();key="";status="Saved and selected"}.onFailure{status="Save failed"}}){Text("Save & use")};TextButton(onClick={runCatching{p.save(i,"",model);WorldStore.configure();status="Key removed";key=""}}){Text("Clear")}}
    Text(status.ifBlank{if(selected==i)"Configured selection" else "Inactive"},fontSize=12.sp)
   }
