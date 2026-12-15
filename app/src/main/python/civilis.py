@@ -1,9 +1,10 @@
 """CIVILIS deterministic, bounded world engine. All quantities are simulated."""
-import json, math, random, sqlite3, threading
+import json, math, random, sqlite3, threading, time
 from collections import Counter
 from terrain import elevation, river, land
 from gemini import Gemini
 import agent_logic as brain
+import pure_agents as pure
 
 TECH = {
  'fire': ([], {'wood': 3}), 'stone tools': ([], {'stone': 3}),
@@ -185,7 +186,7 @@ class World:
   if self.day%10==0: self.history=(self.history+[{'day':self.day,'population':count,'wealth':sum(p['wealth'] for p in people),'food':round(sum(p['stock']['food'] for p in people),1)}])[-365:]
  def snapshot(self):
   alive=self.alive()
-  return {'day':self.day,'weather':self.weather,'population':len(alive),'births':self.births,'deaths':self.deaths,'citizens':alive,'groups':self.groups,'technology':self.tech,'events':self.events[-60:],'buildings':self.buildings,'history':self.history,'lexicon':self.lexicon,'market':self.market,'resources':{k:round(sum(t[k] for t in self.tiles.values()),1) for k in RES},'ai_calls':self.ai_calls,'ai_status':self.ai_status,'trade_count':getattr(self,'trade_count',0),'disasters':getattr(self,'disasters',[])}
+  return {'day':self.day,'weather':self.weather,'population':len(alive),'births':self.births,'deaths':self.deaths,'citizens':alive,'groups':self.groups,'technology':self.tech,'events':self.events[-60:],'buildings':self.buildings,'history':self.history,'lexicon':self.lexicon,'market':self.market,'resources':{k:round(sum(t[k] for t in self.tiles.values()),1) for k in RES},'ai_calls':self.ai_calls,'ai_status':self.ai_status,'trade_count':getattr(self,'trade_count',0),'disasters':getattr(self,'disasters',[]),'pure_mode':getattr(self,'pure_mode',False),'round_done':len(getattr(self,'round_done',[])),'round_total':len(getattr(self,'round_ids',[])),'thinking_id':getattr(self,'thinking_id',-1)}
  def save(self,path):
   data={k:v for k,v in self.__dict__.items() if k!='rng'}
   data['random_state']=self.rng.getstate()
@@ -258,3 +259,79 @@ def intervene(kind,target,value,path):
     else: p['stock'][kind]=clamp(float(value),0,18)
   else: return json.dumps(_world.snapshot())
   _world.log('Observer intervention: '+kind); _world.save(path); return json.dumps(_world.snapshot())
+
+# Production app calls these strict experiment entrypoints only. Legacy step is retained for comparison tests.
+_generation=0
+_inflight=False
+def new_experiment(seed=142):
+ w=World(seed);w.pure_mode=True;w.round_ids=[];w.round_done=[];w.thinking_id=-1;w.ai_status='Waiting for API profile'
+ for p in w.people:p['action']='waiting';p['goal']='';p['reflection']='';p['trace']=[]
+ return w
+def initialize_pure(path):
+ global _world
+ with _lock:
+  if _world is None:
+   try:
+    _world=World.load(path)
+    if not getattr(_world,'pure_mode',False):raise ValueError('Not a pure experiment')
+   except (sqlite3.Error,ValueError):_world=new_experiment()
+   _world.thinking_id=-1;_world.ai_status='Paused; no autonomous fallback'
+   _world.save(path)
+  return json.dumps(_world.snapshot())
+def reset_pure(path,seed=142):
+ global _world,_generation
+ with _lock:
+  _generation+=1;_world=new_experiment(int(seed));_world.save(path);return json.dumps(_world.snapshot())
+def cancel_pure():
+ global _generation
+ with _lock:
+  _generation+=1
+  if _world:
+   _world.thinking_id=-1;_world.ai_status='Paused; no autonomous fallback'
+def pure_snapshot():
+ with _lock:return json.dumps(_world.snapshot())
+def configure_pure(key,model,budget):
+ cancel_pure();configure(key,model,budget)
+def reserve_request(path,budget):
+ # Durable global daily cap across all five profiles and world resets, not quota rotation.
+ today=int(time.time()/86400)
+ with sqlite3.connect(path,timeout=10) as db:
+  db.execute('CREATE TABLE IF NOT EXISTS api_usage (day INTEGER PRIMARY KEY, calls INTEGER NOT NULL)')
+  db.execute('BEGIN IMMEDIATE')
+  row=db.execute('SELECT calls FROM api_usage WHERE day=?',(today,)).fetchone();n=row[0] if row else 0
+  if n>=budget:return False
+  db.execute('INSERT OR REPLACE INTO api_usage VALUES (?,?)',(today,n+1))
+  return True
+def request_count(path):
+ with sqlite3.connect(path) as db:
+  db.execute('CREATE TABLE IF NOT EXISTS api_usage (day INTEGER PRIMARY KEY, calls INTEGER NOT NULL)')
+  row=db.execute('SELECT calls FROM api_usage WHERE day=?',(int(time.time()/86400),)).fetchone()
+  return row[0] if row else 0
+def pure_tick(path):
+ global _inflight
+ with _lock:
+  w=_world
+  if _inflight:return json.dumps(w.snapshot())
+  if not w.round_ids:
+   w.round_ids=[p['id'] for p in w.alive()];w.rng.shuffle(w.round_ids);w.round_done=[]
+  remaining=[i for i in w.round_ids if i not in w.round_done]
+  if not remaining:
+   w.ai_status='Experiment has no living agents';return json.dumps(w.snapshot())
+  ident=remaining[0];p=next((p for p in w.alive() if p['id']==ident),None)
+  if p is None:
+   w.round_done.append(ident);return json.dumps(w.snapshot())
+  context=json.loads(json.dumps(pure.describe(w,p,TECH)));gen=_generation
+  w.thinking_id=ident;w.ai_status='Awaiting Gemini decision for '+p['name'];_inflight=True
+ try:
+  result,status,model=_api.pure_decide(context,pure.ACTIONS,lambda budget:reserve_request(path,budget))
+  with _lock:
+   if w is not _world or gen!=_generation:return json.dumps(_world.snapshot())
+   w.thinking_id=-1;w.ai_status=status;w.ai_calls=request_count(path)
+   if result is None:
+    w.save(path);return json.dumps(w.snapshot())
+   pure.apply(w,p,result,TECH,model);w.round_done.append(ident)
+   if len(w.round_done)==len(w.round_ids):
+    pure.finish_round(w);w.round_ids=[];w.round_done=[];w.log('All living round participants submitted Gemini decisions')
+   w.save(path);return json.dumps(w.snapshot())
+ finally:
+  with _lock:_inflight=False
