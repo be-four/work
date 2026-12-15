@@ -32,10 +32,10 @@ for(let i=0;i<pos.count;i++){
  colors.push(c.r,c.g,c.b);
 }
 terrain.setAttribute('color',new T.Float32BufferAttribute(colors,3));terrain.computeVertexNormals();scene.add(new T.Mesh(terrain,groundMat));
-function geom(g){return g.index?g.toNonIndexed():g.clone()}
+function geom(g){const a=g.clone();if(!a.index)a.setIndex(Array.from({length:a.attributes.position.count},(_,i)=>i));return a}
 function part(bucket,g,center,scale=[1,1,1],rotation=[0,0,0]){const a=geom(g);a.applyMatrix4(new T.Matrix4().compose(new T.Vector3(...center),new T.Quaternion().setFromEuler(new T.Euler(...rotation)),new T.Vector3(...scale)));bucket.push(a)}
-function joined(bucket,material){const g=mergeGeometries(bucket,false);if(!g)throw Error('merge failed');return new T.Mesh(g,material)}
-const sphere=new T.SphereGeometry(1,14,10), fineSphere=new T.SphereGeometry(1,24,18), cone=new T.ConeGeometry(1,1,12), cyl=new T.CylinderGeometry(1,1,1,10), box=new T.BoxGeometry(1,1,1);
+function joined(bucket,material){const g=mergeGeometries(bucket,false);if(!g)throw Error('merge failed');for(const p of bucket)p.dispose();return new T.Mesh(g,material)}
+const sphere=new T.SphereGeometry(1,14,10), fineSphere=new T.SphereGeometry(1,16,12), cone=new T.ConeGeometry(1,1,12), cyl=new T.CylinderGeometry(1,1,1,10), box=new T.BoxGeometry(1,1,1);
 function limb(bucket,a,b,r1,r2,segments=12){let A=new T.Vector3(...a),B=new T.Vector3(...b);let v=B.clone().sub(A);let g=new T.CylinderGeometry(r2,r1,v.length(),segments,1);let q=new T.Quaternion().setFromUnitVectors(new T.Vector3(0,1,0),v.normalize());let mesh=geom(g);mesh.applyMatrix4(new T.Matrix4().compose(A.add(B).multiplyScalar(.5),q,new T.Vector3(1,1,1)));bucket.push(mesh)}
 // Coast and river: terrain stays at exactly the simulation coordinates.
 const ocean=new T.PlaneGeometry(220,220,100,100);ocean.rotateX(-Math.PI/2);const oc=[];
@@ -104,7 +104,7 @@ function makePerson(id){
  if(id%2===0){for(let j=0;j<11;j++){let a=(j/10-.5)*Math.PI; e(orn,[Math.sin(a)*.09,1.29-.035*Math.cos(a),Math.cos(a)*.105],[.011,.013,.010])}}
  // Merge by material, not by disconnected draw calls.
  for(const [b,m] of [[body,mat('Skin '+id,skin,.72)],[cloth,mat('Woven fiber '+id,fabric,.93)],[hairG,mat('Hair '+id,hair,.91)],[eyes,eyeMat],[pupils,pupilMat],[trim,leather],[orn,ivory]])if(b.length)group.add(joined(b,m));
- group.scale.setScalar(H);catalog.push({id,sex:female?'F':'M',height:H*1.7,skin,fabric,hair});return group;
+ group.children.forEach(m=>{m.geometry.scale(H,H,H)});catalog.push({id,sex:female?'F':'M',height:H*1.7,skin,fabric,hair});return group;
 }
 const prototypes=Array.from({length:50},(_,i)=>makePerson(i));
 for(let i=0;i<500;i++){const g=prototypes[i%50].clone(true);g.name='citizen_'+i;g.position.set(0,-1000,0);g.scale.setScalar(.001);scene.add(g)}
