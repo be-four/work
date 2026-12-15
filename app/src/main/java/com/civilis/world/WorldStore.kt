@@ -76,8 +76,8 @@ object WorldStore {
  fun configure(){scope.launch(sim){runCatching{applyProfile()}.onFailure{error.value="Profile could not be applied"}}}
  suspend fun models(key:String):JSONObject=withContext(Dispatchers.IO){JSONObject(mod().callAttr("list_models",key).toString())}
  suspend fun worldFile():File=withContext(Dispatchers.IO){
-  val f=File(app.cacheDir,"islands-v1.glb")
-  if(!f.exists()) {val temp=File(app.cacheDir,"islands.tmp");Python.getInstance().getModule("graphics").callAttr("generate",temp.absolutePath);check(temp.renameTo(f))}
+  val f=File(app.cacheDir,"civilis-world-v11.glb")
+  if(!f.exists()) {val temp=File(app.cacheDir,"civilis-world-v11.tmp");app.assets.open("world/civilis-world.glb").use{src->temp.outputStream().use{dst->src.copyTo(dst)}};check(temp.renameTo(f))}
   f
  }
  fun pause(){running.value=false;scope.launch(sim){if(ready.value)runCatching{mod().callAttr("save",path())}}}
