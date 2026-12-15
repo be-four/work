@@ -34,7 +34,7 @@ class Profiles(context: Context) {
   c.init(Cipher.DECRYPT_MODE,secret(),GCMParameterSpec(128,data.copyOfRange(0,12)))
   String(c.doFinal(data.copyOfRange(12,data.size)),Charsets.UTF_8)
  }.getOrDefault("")
- fun model(i:Int)=prefs.getString("m"+i,"gemini-3.5-flash-lite")!!
+ fun model(i:Int)=prefs.getString("m"+i,"gemini-2.5-flash-lite")!!
  fun save(i:Int,key:String,model:String) {
   val c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.ENCRYPT_MODE,secret())
   val data=Base64.encodeToString(c.iv+c.doFinal(key.toByteArray()),Base64.NO_WRAP)
