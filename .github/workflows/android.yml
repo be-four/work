@@ -1,56 +1,55 @@
-name: CIVILIS Android
+name: CIVILIS Studio Android
 on:
   push:
-    branches: [main]
+    branches: [main, civilis-studio-rebuild]
   workflow_dispatch:
 permissions:
   contents: write
 concurrency:
-  group: civilis-main
+  group: civilis-studio-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  android:
+  studio:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Generate 50 founder models and island environment in Three.js
-        run: |
-          npm install --no-save --package-lock=false --ignore-scripts three@0.170.0
-          EXPORT_CITIZENS=1 node --max-old-space-size=6144 app/src/main/assets/art/generate.mjs
-          mkdir -p assets
-          rm -rf assets/citizens
-          mv app/src/main/assets/world/citizens assets/citizens
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Verify all 50 models and simulation invariants
+      - name: Python world, persistence and agent decision tests
         run: |
-          python tests/verify_art.py
           python -m unittest discover -s tests -v
-      - name: Publish generated model pack to GitHub
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add app/src/main/assets/world assets/citizens
-          if ! git diff --cached --quiet; then
-            git commit -m "Add validated CIVILIS 1.1 Three.js GLB assets [skip ci]"
-            git push origin HEAD:main
-          fi
-      - name: Archive source and generated assets
-        run: git archive --format=zip --output=CIVILIS-1.1-source.zip HEAD
-      - uses: actions/upload-artifact@v4
+          PYTHONPATH=app/src/main/python python -c "from civilis import World; import json; w=World(); [w.step() for _ in range(12)]; print(json.dumps(w.snapshot()))" > tests/world-fixture.json
+      - uses: actions/setup-node@v4
         with:
-          name: CIVILIS-source
-          path: CIVILIS-1.1-source.zip
+          node-version: '22'
+      - name: Bundle pinned offline Three.js runtime
+        run: |
+          npm install --no-save --package-lock=false --ignore-scripts three@0.170.0 playwright@1.51.1
+          mkdir -p app/src/main/assets/studio/vendor
+          cp node_modules/three/build/three*.js app/src/main/assets/studio/vendor/
+          cp node_modules/three/LICENSE app/src/main/assets/studio/vendor/LICENSE
+          for file in app/src/main/assets/studio/*.js; do node --input-type=module --check < "$file"; done
+      - name: Install headless WebGL test browser
+        run: npx playwright install --with-deps chromium
+      - name: Test live world and capture all camera modes
+        run: node --experimental-default-type=module tests/studio-smoke.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: CIVILIS-visual-tests
+          path: dist/visual-tests
+          if-no-files-found: ignore
+      - name: Retire obsolete Filament scene assets
+        run: |
+          git rm -r --ignore-unmatch app/src/main/assets/world app/src/main/assets/art assets/citizens
+          rm -rf app/src/main/assets/world app/src/main/assets/art
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - name: Install required SDK packages using runner SDK
+      - name: Install SDK
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           if [ ! -x "$SDKMANAGER" ]; then SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -path "*/bin/sdkmanager" | sort -V | tail -1)"; fi
@@ -58,22 +57,41 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Build Android APK
+      - name: Compile Kotlin and package embedded Python + Three.js
         run: gradle --no-daemon :app:assembleDebug
-      - name: Prepare artifacts
+      - name: Verify APK assets and prepare artifacts
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/CIVILIS-1.1-arm64-debug.apk
-          (cd dist && sha256sum CIVILIS-1.1-arm64-debug.apk > SHA256SUMS.txt)
+          cp app/build/outputs/apk/debug/app-debug.apk dist/CIVILIS-2.0-arm64-debug.apk
+          (cd dist && sha256sum CIVILIS-2.0-arm64-debug.apk > SHA256SUMS.txt)
           python - <<'PY'
           import zipfile
-          with zipfile.ZipFile('dist/CIVILIS-1.1-arm64-debug.apk') as z:
-              assert 'assets/world/civilis-world.glb' in z.namelist()
+          with zipfile.ZipFile('dist/CIVILIS-2.0-arm64-debug.apk') as z:
+              names=set(z.namelist())
+              for f in ('index.html','world.js','citizens.js','environment.js','geography.js','vendor/three.module.js'):
+                  assert 'assets/studio/'+f in names,f
+              assert not any(n.startswith('assets/world/') for n in names)
+              assert any(n.startswith('lib/arm64-v8a/') for n in names)
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: CIVILIS-debug-apk
+          name: CIVILIS-2.0-debug-apk
           path: |
-            dist/CIVILIS-1.1-arm64-debug.apk
+            dist/CIVILIS-2.0-arm64-debug.apk
             dist/SHA256SUMS.txt
           if-no-files-found: error
+      - name: Commit bundled runtime and retired assets after validation
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/src/main/assets/studio/vendor
+          if ! git diff --cached --quiet; then git commit -m "Bundle validated Three.js runtime and retire legacy renderer [skip ci]"; fi
+          git push origin HEAD:"${GITHUB_REF_NAME}"
+          git archive --format=zip --output=dist/CIVILIS-2.0-source.zip HEAD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CIVILIS-2.0-source
+          path: dist/CIVILIS-2.0-source.zip
+      - name: Promote validated rebuild to main without force
+        if: github.ref_name == 'civilis-studio-rebuild'
+        run: git push origin HEAD:main
