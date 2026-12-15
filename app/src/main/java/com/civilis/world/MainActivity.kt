@@ -53,7 +53,7 @@ class MainActivity:ComponentActivity(){
   Scaffold(containerColor=Ink,bottomBar={NavigationBar{listOf("World","People","Society","Journal","Settings").forEach{t->NavigationBarItem(selected=tab==t,onClick={tab=t},icon={Text(t.take(1),fontWeight=FontWeight.Bold)},label={Text(t,fontSize=10.sp)})}}}){padding->
    Column(Modifier.padding(padding).padding(horizontal=14.dp).fillMaxSize()){
     Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
-     Column(Modifier.weight(1f)){Text("C I V I L I S",fontWeight=FontWeight.Bold,fontSize=24.sp,color=Accent);Text("THE LIVING WORLD  /  1.0",fontSize=10.sp,color=Color.Gray)}
+     Column(Modifier.weight(1f)){Text("C I V I L I S",fontWeight=FontWeight.Bold,fontSize=24.sp,color=Accent);Text("THE LIVING WORLD  /  1.1",fontSize=10.sp,color=Color.Gray)}
      FilterChip(selected=god,onClick={god=!god},label={Text(if(god)"God mode" else "Observer")})
     }
     if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
@@ -63,7 +63,7 @@ class MainActivity:ComponentActivity(){
       Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Metric("DAY",state.optInt("day").toString());Metric("PEOPLE",state.optInt("population").toString());Metric("WEATHER",state.optString("weather"))}
       Spacer(Modifier.height(8.dp))
       if(file!=null) AndroidView(factory={IslandView(it,file!!)},update={it.updateWorld(state,camera,selected,quality)},modifier=Modifier.fillMaxWidth().weight(1f))
-      else Box(Modifier.fillMaxWidth().weight(1f).background(Panel),contentAlignment=Alignment.Center){Text(artError.ifBlank{"Generating island terrain…"})}
+      else Box(Modifier.fillMaxWidth().weight(1f).background(Panel),contentAlignment=Alignment.Center){Text(artError.ifBlank{"Loading cinematic world…"})}
       Row(Modifier.horizontalScroll(rememberScrollState())){listOf("Orbit","Aerial","Ground","Citizen").forEach{v->FilterChip(selected=camera==v,onClick={camera=v},label={Text(v)},modifier=Modifier.padding(end=5.dp))}}
       Row(verticalAlignment=Alignment.CenterVertically){Button(onClick={if(running)WorldStore.pause() else WorldStore.running.value=true}){Text(if(running)"Pause" else "Run")};Spacer(Modifier.width(12.dp));Text("Clock "+String.format("%.1f",speed)+" d/s",fontSize=12.sp);Slider(value=speed,onValueChange={WorldStore.speed.value=it},valueRange=.25f..10f,modifier=Modifier.weight(1f))}
       if(god)Row(Modifier.horizontalScroll(rememberScrollState())){listOf("clear","rain","drought","storm").forEach{v->OutlinedButton(onClick={WorldStore.intervene("weather","",v)},modifier=Modifier.padding(end=4.dp)){Text(v)}};OutlinedButton(onClick={WorldStore.intervene("resource","food","5")}){Text("+ Food")}}
