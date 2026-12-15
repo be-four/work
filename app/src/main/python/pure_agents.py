@@ -124,6 +124,7 @@ def apply(w,p,d,tech,model):
  before=snapshot_person(p);counts=(len(w.buildings),getattr(w,'trade_count',0))
  p['goal']=d['goal'][:120];p['reflection']=d.get('reflection','')[:300]
  ok,status=resolve(w,p,d,tech)
+ if not ok:p['action']='rejected'
  result=trace(w,p,before,d['action'],'Gemini',d['reason'],counts)
  result['model']=model;result['success']=ok;result['status']=status+(' · '+result['status'] if ok and result['status']!='No feasible effect' else '')
  w.remember(p,result['status'])
