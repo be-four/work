@@ -11,8 +11,8 @@ android {
   applicationId = "com.civilis.world"
   minSdk = 24
   targetSdk = 35
-  versionCode = 2
-  versionName = "1.1"
+  versionCode = 3
+  versionName = "2.0"
   ndk { abiFilters += listOf("arm64-v8a") }
  }
  buildFeatures { compose = true }
@@ -27,7 +27,7 @@ dependencies {
  implementation("androidx.compose.ui:ui")
  implementation("androidx.compose.foundation:foundation")
  implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
- implementation("com.google.android.filament:filament-android:1.56.0")
- implementation("com.google.android.filament:gltfio-android:1.56.0")
- implementation("com.google.android.filament:filament-utils-android:1.56.0")
+
+
+
 }
