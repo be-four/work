@@ -3,6 +3,7 @@ package com.civilis.world
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
+import android.view.View
 import android.webkit.*
 import org.json.JSONArray
 import org.json.JSONObject
@@ -16,6 +17,13 @@ class StudioView(context:Context,private val onSelect:(Int)->Unit,private val on
  private val host="civilis.local"
  init{
   setBackgroundColor(Color.rgb(24,41,46))
+  setLayerType(View.LAYER_TYPE_HARDWARE,null)
+  settings.useWideViewPort=true
+  settings.loadWithOverviewMode=false
+  settings.setSupportZoom(false)
+  isVerticalScrollBarEnabled=false
+  isHorizontalScrollBarEnabled=false
+  overScrollMode=View.OVER_SCROLL_NEVER
   settings.javaScriptEnabled=true
   settings.domStorageEnabled=false
   settings.allowFileAccess=false
@@ -36,7 +44,7 @@ class StudioView(context:Context,private val onSelect:(Int)->Unit,private val on
     val mime=when(p.substringAfterLast('.')){"js"->"text/javascript";"css"->"text/css";"html"->"text/html";else->"application/octet-stream"}
     return try{WebResourceResponse(mime,"UTF-8",context.assets.open(p.removePrefix("/")))}catch(e:Exception){response(404,"Not found")}
    }
-   override fun onPageFinished(view:WebView,url:String){if(!released&&pending.isNotEmpty())evaluateJavascript(pending,null)}
+   override fun onPageFinished(view:WebView,url:String){if(!released&&pending.isNotEmpty())evaluateJavascript(pending,null);postInvalidateOnAnimation()}
    override fun onReceivedError(view:WebView,request:WebResourceRequest,error:WebResourceError){if(request.isForMainFrame)onStatus("Scene load failed: "+error.description)}
   }
   webChromeClient=object:WebChromeClient(){
