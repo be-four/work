@@ -1,1 +1,11 @@
 *{box-sizing:border-box}html,body,main{width:100%;height:100%;margin:0;overflow:hidden;background:#18292e;font:12px system-ui,sans-serif;color:#e8ede8}canvas{display:block;width:100%;height:100%;touch-action:none}#telemetry{position:absolute;top:12px;left:12px;right:12px;display:flex;justify-content:space-between;pointer-events:none;letter-spacing:2px;font-size:10px;text-shadow:0 1px 4px #000}#selection{position:absolute;bottom:34px;left:12px;max-width:85%;padding:10px 14px;border:1px solid #ffffff35;border-radius:8px;background:#111c20d9;pointer-events:none}#selection strong,#selection span{display:block}#selection strong{font-size:15px;color:#cce4b3}#selection span{margin-top:4px;color:#c5d2c9;font-size:11px}#hint{position:absolute;bottom:9px;left:0;right:0;text-align:center;font-size:10px;color:#eef5ed;text-shadow:0 1px 4px black;pointer-events:none}#loading,#error{position:absolute;inset:0;display:grid;place-items:center;text-align:center;background:#17252b;padding:20px}#loading[hidden],#error[hidden],#selection[hidden]{display:none}#labels{position:absolute;inset:0;pointer-events:none}.tag{position:absolute;transform:translate(-50%,-100%);border-radius:4px;padding:2px 5px;background:#152222a8;font-size:9px;white-space:nowrap;color:#fff}.tag.selected{background:#d7e6b5;color:#182319;font-weight:700}
+/* Explicit layout prevents an intrinsic canvas buffer from expanding the viewport. */
+html,body{position:fixed;inset:0;width:100%;height:100%;overscroll-behavior:none}
+#viewport{position:absolute;inset:0;width:100%;height:100%;overflow:hidden;background:#18292e}
+#compatible-output,#world{position:absolute;inset:0;width:100%;height:100%;display:block}
+#compatible-output{z-index:0;pointer-events:none}
+#world{z-index:1;background:transparent;touch-action:none}
+#labels,#telemetry,#selection,#hint{z-index:2}
+#loading,#error{z-index:3;pointer-events:none}
+#display-mode{pointer-events:auto;color:#e8ede8;background:#162b30;border:1px solid #a3b8b080;border-radius:5px;padding:4px 7px;font:10px system-ui,sans-serif;letter-spacing:0}
+#telemetry{align-items:center;gap:8px}
