@@ -3,6 +3,7 @@ import json, math, random, sqlite3, threading
 from collections import Counter
 from terrain import elevation, river, land
 from gemini import Gemini
+import agent_logic as brain
 
 TECH = {
  'fire': ([], {'wood': 3}), 'stone tools': ([], {'stone': 3}),
@@ -26,7 +27,7 @@ class World:
   self.seed=seed; self.day=0; self.next_id=50; self.weather='clear'
   self.people=[]; self.tiles={}; self.events=[]; self.groups={}; self.tech=[]
   self.history=[]; self.births=0; self.deaths=0; self.lexicon={}
-  self.ai_calls=0; self.ai_status='Offline'; self.ai_cursor=0; self.pending={}; self.trade_count=0; self.disasters=[]
+  self.ai_calls=0; self.ai_status='Offline'; self.ai_cursor=0; self.pending={}; self.pending_meta={}; self.trade_count=0; self.disasters=[]
   self.buildings=[]; self.market={k:1.0 for k in RES}
   for z in range(N):
    for x in range(N):
@@ -52,15 +53,7 @@ class World:
  def move(self,p):
   x,z=p['x'],p['z']; opts=[(x+dx,z+dz) for dx,dz in [(0,1),(0,-1),(1,0),(-1,0)] if land(x+dx,z+dz)]
   if opts: p['x'],p['z']=self.rng.choice(opts)
- def decide(self,p):
-  t=self.tile(p); s=p['stock']
-  if p['thirst']>35: return 'drink' if s['water']>=1 else 'gather'
-  if p['hunger']>35: return 'eat' if s['food']>=1 else 'gather'
-  if p['energy']<30: return 'rest'
-  if s['food']<2 or s['water']<2: return 'gather'
-  options=['gather','explore','socialize','research','build','farm','trade','govern','culture','travel']
-  weights=[3,2,2+p['traits']['empathy']*4,1+p['traits']['curiosity']*5,2,2,2,1+p['traits']['ambition']*2,2,1]
-  return self.rng.choices(options,weights)[0]
+ def decide(self,p): return brain.choose(self,p,TECH)[0]
  def discover(self,p):
   possible=[(k,cost) for k,(req,cost) in TECH.items() if k not in p['knowledge'] and all(x in p['knowledge'] for x in req) and all(p['stock'][r]>=v for r,v in cost.items())]
   if not possible: return
@@ -75,10 +68,10 @@ class World:
   if p['age']<12 and a in ('govern','research','build','travel','trade'): a='rest' if p['energy']<60 else 'gather'
   p['action']=a; s=p['stock']; t=self.tile(p)
   if a=='gather':
-   resource='water' if s['water']<2 else 'food' if s['food']<2 else self.rng.choice(RES)
+   resource=brain.resource_target(self,p)
    amount=min(3.,t.get(resource,0),max(0,18-s[resource]))
    if amount>.05: t[resource]-=amount; s[resource]+=amount
-   else: self.move(p)
+   else: brain.move_toward(self,p,resource); p['action']='explore'
   elif a=='drink' and s['water']>=1: s['water']-=1; p['thirst']=clamp(p['thirst']-45)
   elif a=='eat' and s['food']>=1: s['food']-=1; p['hunger']=clamp(p['hunger']-45)
   elif a=='rest': p['energy']=clamp(p['energy']+32)
@@ -117,7 +110,7 @@ class World:
      p['partner']=q['id']; q['partner']=p['id']; self.log(p['name']+' and '+q['name']+' formed a family')
    elif a=='trade':
     offer=max(RES,key=lambda r:s[r]); want=max(RES,key=lambda r:q['stock'][r]-s[r])
-    if offer!=want and s[offer]>=2 and q['stock'][want]>=2:
+    if offer!=want and s[offer]>=2 and q['stock'][want]>=2 and q['stock'][offer]<18 and s[want]<18:
      s[offer]-=1; q['stock'][offer]+=1; q['stock'][want]-=1; s[want]+=1
      self.trade_count=getattr(self,'trade_count',0)+1
      self.market[want]=min(10,self.market[want]+.02); self.market[offer]=max(.2,self.market[offer]-.01)
@@ -162,16 +155,25 @@ class World:
      if event=='wildfire':self.tile(p)['wood']*=.5
      if event=='flood':self.tile(p)['food']*=.5
   pending=getattr(self,'pending',{}); self.pending={}
+  meta=getattr(self,'pending_meta',{}); self.pending_meta={}
   for p in people:
    if not p['alive']: continue
    p['age']+=1/365; p['hunger']=clamp(p['hunger']+6); p['thirst']=clamp(p['thirst']+9)
-   choice=(advice or {}).get(p['id'],pending.get(str(p['id']),self.decide(p)))
+   local,reason=brain.choose(self,p,TECH); key=str(p['id']); proposed=(advice or {}).get(p['id'],pending.get(key)); source='Python planner'; choice=local
+   if proposed is not None:
+    if proposed in brain.feasible(self,p,TECH) and (not brain.urgent(p) or proposed==brain.urgent(p)):
+     choice=proposed; source='Gemini' if key in meta else 'External simulation advice'; reason=meta.get(key,{}).get('reason','Validated advisory action')
+    else: reason='Advisory action rejected; '+reason
+   before=brain.snapshot_person(p); counts=(len(self.buildings),getattr(self,'trade_count',0))
    self.act(p,choice,people)
+   brain.trace(self,p,before,proposed or choice,source,reason,counts)
    stress=(p['hunger']>85)+(p['thirst']>85)+(p['energy']<5)
    p['health']=clamp(p['health']-stress*3+(.6 if not stress else 0))
    if self.weather=='storm' and self.rng.random()<.003: p['health']=clamp(p['health']-15); self.remember(p,'Injured in storm')
    if p['health']<=0 or p['age']>90:
     p['alive']=False; self.deaths+=1; self.log(p['name']+' died')
+    partner=next((q for q in people if q['id']==p['partner'] and q['alive']),None)
+    if partner:partner['partner']=-1
   lookup={p['id']:p for p in people}
   count=len(self.alive())
   for p in people:
@@ -228,20 +230,22 @@ def think():
   people=_world.alive()
   if not people: return
   p=people[_world.ai_cursor%len(people)]; _world.ai_cursor+=1
-  ident=p['id']; original=_world
+  ident=p['id']; original=_world; observed_day=_world.day
   context={k:p[k] for k in ('name','age','traits','hunger','thirst','energy','stock','knowledge','memory','goal')}
-  context['weather']=_world.weather; context['local_resources']=dict(_world.tile(p))
- result,status=_api.decide(context,ACTIONS)
+  context['weather']=_world.weather; context['local_resources']=dict(_world.tile(p)); context['feasible_actions']=brain.feasible(_world,p,TECH)
+  context=json.loads(json.dumps(context)); allowed=tuple(context['feasible_actions'])
+ result,status=_api.decide(context,allowed)
  with _lock:
   if original is not _world: return
   _world.ai_status=status; _world.ai_calls=_api.calls
-  if result:
+  if result and _world.day-observed_day<=120:
    target=next((v for v in _world.alive() if v['id']==ident),None)
    if target:
     target['goal']=str(result.get('goal','Survive'))[:120]
     _world.remember(target,'Gemini: '+str(result.get('reason',''))[:150])
     if result['action'] in ACTIONS:
      _world.pending=getattr(_world,'pending',{}); _world.pending[str(ident)]=result['action']
+     _world.pending_meta=getattr(_world,'pending_meta',{}); _world.pending_meta[str(ident)]={'reason':str(result.get('reason',''))[:180],'day':observed_day}
 def intervene(kind,target,value,path):
  with _lock:
   if kind=='weather' and value in ('clear','rain','drought','storm'): _world.weather=value
