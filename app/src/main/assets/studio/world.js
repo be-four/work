@@ -42,7 +42,7 @@ function present(now,force=false){
  }else display2d.drawImage(glCanvas,0,0,w,h);
  return true;
 }
-function setPresentation(p){if(!['Compatible','Direct'].includes(p))return;presentation=p;probeReady=false;resize();$('display-mode').textContent=p;lastPresent=0}
+function setPresentation(p){if(!['Compatible','Direct'].includes(p))return;presentation=p;renderer.shadowMap.enabled=quality!=='Low'&&presentation!=='Compatible';probeReady=false;resize();$('display-mode').textContent=p;lastPresent=0}
 
 renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.03;renderer.shadowMap.enabled=!bridge;renderer.shadowMap.type=T.PCFSoftShadowMap;
 const scene=new T.Scene(),env=makeEnvironment(scene);
@@ -97,7 +97,7 @@ canvas.addEventListener('pointermove',e=>{const p=touches.get(e.pointerId);if(!p
 function pick(e){const b=canvas.getBoundingClientRect(),x=e.clientX-b.left,y=e.clientY-b.top;let best=null,dist=34;for(const [id,a] of agents){p2.copy(a.root.position);p2.y+=.9;p2.project(camera);if(p2.z<-1||p2.z>1)continue;const d=Math.hypot((p2.x*.5+.5)*b.width-x,(-p2.y*.5+.5)*b.height-y);if(d<dist){dist=d;best=id}}if(best!==null)choose(best,true)}
 canvas.addEventListener('pointerup',e=>{if(!moved&&touches.size===1)pick(e);touches.delete(e.pointerId);lastPinch=pinch()});canvas.addEventListener('pointercancel',e=>touches.delete(e.pointerId));canvas.addEventListener('wheel',e=>{e.preventDefault();distance=clamp(distance*Math.exp(e.deltaY*.001),2.4,220)},{passive:false});
 function frame(now){
- requestAnimationFrame(frame);if(paused)return;
+ requestAnimationFrame(frame);if(paused)return;if(presentation==='Compatible'&&ready&&now-lastPresent<83)return;
  const dt=Math.min(.08,Math.max(.001,(now-last)/1000));last=now;const t=now/1000;
  safeCamera(dt);env.update(t,state.weather,presentation==='Compatible'?'Low':quality);
  // Limit costly articulated meshes to the nearest visible citizens. All others retain real positions and IDs.
