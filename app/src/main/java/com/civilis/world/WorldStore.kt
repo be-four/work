@@ -41,10 +41,10 @@ class Profiles(context: Context) {
   prefs.edit().putString("k"+i,data).putString("m"+i,model).apply()
  }
  var selected:Int
-  get()=prefs.getInt("selected",0)
+  get()=prefs.getInt("selected",0).coerceIn(0,4)
   set(v){prefs.edit().putInt("selected",v).apply()}
  var budget:Int
-  get()=prefs.getInt("budget",50)
+  get()=prefs.getInt("budget",250)
   set(v){prefs.edit().putInt("budget",v).apply()}
 }
 object WorldStore {
@@ -60,28 +60,27 @@ object WorldStore {
  private val sim=Dispatchers.IO.limitedParallelism(1)
  private var started=false
  private fun mod()=Python.getInstance().getModule("civilis")
- private fun path()=File(app.filesDir,"world.db").absolutePath
+ private fun path()=File(app.filesDir,"world-pure-v1.db").absolutePath
  @Synchronized fun init(c:Context) {
   if(started)return
   started=true;app=c.applicationContext;profiles=Profiles(app)
   if(!Python.isStarted()) Python.start(AndroidPlatform(app))
   scope.launch(sim) {
-   try {state.value=JSONObject(mod().callAttr("initialize",path()).toString());applyProfile();ready.value=true
-    while(isActive){if(running.value){state.value=JSONObject(mod().callAttr("tick",path()).toString())};delay((1000/speed.value).toLong().coerceAtLeast(100))}
+   try {state.value=JSONObject(mod().callAttr("initialize_pure",path()).toString());applyProfile();ready.value=true
+    while(isActive){if(running.value){state.value=JSONObject(mod().callAttr("pure_tick",path()).toString())};delay((1000/speed.value).toLong().coerceAtLeast(250))}
    }catch(e:Exception){error.value="Simulation error: "+e.javaClass.simpleName;running.value=false}
   }
-  scope.launch {while(isActive){if(ready.value&&running.value)runCatching{mod().callAttr("think")};delay(15000)}}
  }
- fun applyProfile(){val p=profiles;mod().callAttr("configure",p.key(p.selected),p.model(p.selected),p.budget)}
- fun configure(){scope.launch(sim){runCatching{applyProfile()}.onFailure{error.value="Profile could not be applied"}}}
+ fun applyProfile(){val p=profiles;mod().callAttr("configure_pure",p.key(p.selected),p.model(p.selected),p.budget)}
+ fun configure(){running.value=false;scope.launch(Dispatchers.IO){runCatching{applyProfile()}.onFailure{error.value="Profile could not be applied"}}}
  suspend fun models(key:String):JSONObject=withContext(Dispatchers.IO){JSONObject(mod().callAttr("list_models",key).toString())}
  suspend fun worldFile():File=withContext(Dispatchers.IO){
   val f=File(app.cacheDir,"civilis-world-v11.glb")
   if(!f.exists()) {val temp=File(app.cacheDir,"civilis-world-v11.tmp");app.assets.open("world/civilis-world.glb").use{src->temp.outputStream().use{dst->src.copyTo(dst)}};check(temp.renameTo(f))}
   f
  }
- fun pause(){running.value=false;scope.launch(sim){if(ready.value)runCatching{mod().callAttr("save",path())}}}
- fun reset(){pause();scope.launch(sim){state.value=JSONObject(mod().callAttr("reset",path(),142).toString())}}
+ fun pause(){running.value=false;scope.launch(Dispatchers.IO){if(ready.value)runCatching{mod().callAttr("cancel_pure");mod().callAttr("save",path());state.value=JSONObject(mod().callAttr("pure_snapshot").toString())}}}
+ fun reset(){pause();scope.launch(sim){state.value=JSONObject(mod().callAttr("reset_pure",path(),142).toString())}}
  fun intervene(kind:String,target:String,value:String){scope.launch(sim){runCatching{state.value=JSONObject(mod().callAttr("intervene",kind,target,value,path()).toString())}.onFailure{error.value="Invalid intervention"}}}
 }
 class WorldService:Service(){
