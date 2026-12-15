@@ -1,0 +1,230 @@
+"""CIVILIS deterministic, bounded world engine. All quantities are simulated."""
+import json, math, random, sqlite3, threading
+from collections import Counter
+from terrain import elevation, river, land
+from gemini import Gemini
+
+TECH = {
+ 'fire': ([], {'wood': 3}), 'stone tools': ([], {'stone': 3}),
+ 'shelter': (['stone tools'], {'wood': 6}), 'farming': (['stone tools'], {'food': 4}),
+ 'pottery': (['fire'], {'clay': 4}), 'boats': (['stone tools','shelter'], {'wood': 10}),
+ 'writing': (['pottery'], {'clay': 3}), 'currency': (['writing'], {'stone': 4}),
+ 'metallurgy': (['fire','stone tools'], {'stone': 12,'wood': 8}),
+ 'engineering': (['metallurgy','writing'], {'stone': 16,'wood': 10}),
+ 'electricity': (['engineering'], {'stone': 20,'wood': 10}),
+ 'computing': (['electricity'], {'stone': 30})
+}
+RES = ('food','wood','stone','clay','water')
+ACTIONS = ('gather','drink','eat','rest','explore','socialize','research','build','farm','trade','govern','culture','travel')
+N=96
+def clamp(x,a=0,b=100): return max(a,min(b,x))
+def empty_stock(): return {k:0.0 for k in RES}
+
+class World:
+ def __init__(self,seed=142):
+  self.rng=random.Random(seed)
+  self.seed=seed; self.day=0; self.next_id=50; self.weather='clear'
+  self.people=[]; self.tiles={}; self.events=[]; self.groups={}; self.tech=[]
+  self.history=[]; self.births=0; self.deaths=0; self.lexicon={}
+  self.ai_calls=0; self.ai_status='Offline'; self.ai_cursor=0
+  self.buildings=[]; self.market={k:1.0 for k in RES}
+  for z in range(N):
+   for x in range(N):
+    if land(x,z):
+     h=elevation(x,z)
+     self.tiles[f'{x},{z}']={'food':round(3+12*self.rng.random(),2),'wood':round(3+18*self.rng.random(),2),'stone':round(4+15*h,2),'clay':round(2+8*self.rng.random(),2),'water':100 if river(x,z) else 8.0}
+  starts=[(x,z) for x in range(20,45) for z in range(24,49) if land(x,z) and not river(x,z)]
+  for i in range(50):
+   x,z=self.rng.choice(starts); self.people.append(self.person(i,'M' if i<25 else 'F',x,z,self.rng.randint(18,35)))
+  self.log('World founded by 50 people; no institutions or technology.')
+ def person(self,i,sex,x,z,age,parents=None):
+  traits={k:round(self.rng.random(),3) for k in ('curiosity','empathy','ambition','caution')}
+  if parents:
+   traits={k:round(clamp((parents[0]['traits'][k]+parents[1]['traits'][k])/2+self.rng.uniform(-.12,.12),0,1),3) for k in traits}
+  return {'id':i,'name':('Aru' if sex=='M' else 'Era')+'-'+str(i+1),'sex':sex,'age':age,'x':x,'z':z,'health':100.,'hunger':10.,'thirst':10.,'energy':90.,'traits':traits,'stock':empty_stock(),'skills':{},'knowledge':[],'memory':[],'relations':{},'group':'','wealth':0.,'goal':'Survive and learn','action':'explore','partner':-1,'children':[],'last_birth':-1000,'alive':True}
+ def log(self,s):
+  self.events.append({'day':self.day,'text':str(s)[:240]}); self.events=self.events[-250:]
+ def remember(self,p,s):
+  p['memory']=(p['memory']+[str(s)[:180]])[-24:]
+ def alive(self): return [p for p in self.people if p['alive']]
+ def tile(self,p): return self.tiles.get(f"{p['x']},{p['z']}",{})
+ def near(self,p,q,d=5): return abs(p['x']-q['x'])+abs(p['z']-q['z'])<=d
+ def move(self,p):
+  x,z=p['x'],p['z']; opts=[(x+dx,z+dz) for dx,dz in [(0,1),(0,-1),(1,0),(-1,0)] if land(x+dx,z+dz)]
+  if opts: p['x'],p['z']=self.rng.choice(opts)
+ def decide(self,p):
+  t=self.tile(p); s=p['stock']
+  if p['thirst']>35: return 'drink' if s['water']>=1 else 'gather'
+  if p['hunger']>35: return 'eat' if s['food']>=1 else 'gather'
+  if p['energy']<30: return 'rest'
+  if s['food']<2 or s['water']<2: return 'gather'
+  options=['gather','explore','socialize','research','build','farm','trade','govern','culture','travel']
+  weights=[3,2,2+p['traits']['empathy']*4,1+p['traits']['curiosity']*5,2,2,2,1+p['traits']['ambition']*2,2,1]
+  return self.rng.choices(options,weights)[0]
+ def discover(self,p):
+  possible=[(k,cost) for k,(req,cost) in TECH.items() if k not in p['knowledge'] and all(x in p['knowledge'] for x in req) and all(p['stock'][r]>=v for r,v in cost.items())]
+  if not possible: return
+  k,cost=self.rng.choice(possible)
+  for r,v in cost.items(): p['stock'][r]-=v
+  progress=p['skills'].get(k,0)+1; p['skills'][k]=progress
+  if progress>=2:
+   p['knowledge'].append(k)
+   if k not in self.tech: self.tech.append(k); self.log(p['name']+' discovered '+k)
+ def act(self,p,a,others):
+  if a not in ACTIONS: a=self.decide(p)
+  p['action']=a; s=p['stock']; t=self.tile(p)
+  if a=='gather':
+   resource='water' if s['water']<2 else 'food' if s['food']<2 else self.rng.choice(RES)
+   amount=min(3.,t.get(resource,0),max(0,18-s[resource]))
+   if amount>.05: t[resource]-=amount; s[resource]+=amount
+   else: self.move(p)
+  elif a=='drink' and s['water']>=1: s['water']-=1; p['thirst']=clamp(p['thirst']-45)
+  elif a=='eat' and s['food']>=1: s['food']-=1; p['hunger']=clamp(p['hunger']-45)
+  elif a=='rest': p['energy']=clamp(p['energy']+32)
+  elif a=='explore': self.move(p)
+  elif a=='travel':
+   if 'boats' in p['knowledge'] and s['wood']>=2 and self.rng.random()<.1:
+    coast=[(x,z) for x,z in [(75,25),(72,72),(22,76)] if land(x,z)]
+    if coast: p['x'],p['z']=self.rng.choice(coast); s['wood']-=2
+   else: self.move(p)
+  elif a=='research' and p['age']>=12: self.discover(p)
+  elif a=='build' and 'shelter' in p['knowledge'] and s['wood']>=6 and len(self.buildings)<500 and not any(b['owner']==p['id'] for b in self.buildings):
+   s['wood']-=6; self.buildings.append({'id':len(self.buildings),'x':p['x'],'z':p['z'],'owner':p['id'],'type':'house'}); self.log(p['name']+' built shelter')
+  elif a=='farm' and 'farming' in p['knowledge'] and s['food']>=1:
+   s['food']-=1; t['food']=min(30,t['food']+5)
+  elif a=='culture':
+   word=self.rng.choice(['ka','mu','ta','ro'])+self.rng.choice(['na','li','su','ke'])
+   meaning=self.rng.choice(RES); self.lexicon.setdefault(word,meaning)
+   self.remember(p,'Symbol '+word+' means '+self.lexicon[word])
+  elif a in ('socialize','trade','govern'):
+   nearby=[q for q in others if q['id']!=p['id'] and q['alive'] and self.near(p,q)]
+   if not nearby: self.move(p); return
+   q=self.rng.choice(nearby); qid=str(q['id']); pid=str(p['id'])
+   p['relations'][qid]=clamp(p['relations'].get(qid,0)+self.rng.randint(1,5),-100,100)
+   q['relations'][pid]=clamp(q['relations'].get(pid,0)+2,-100,100)
+   if a=='socialize':
+    self.remember(p,'Spoke with '+q['name'])
+    if q['knowledge'] and self.rng.random()<.5:
+     k=self.rng.choice(q['knowledge'])
+     if k not in p['knowledge'] and all(x in p['knowledge'] for x in TECH[k][0]): p['knowledge'].append(k)
+    if p['age']>=18 and q['age']>=18 and p['sex']!=q['sex'] and p['partner']<0 and q['partner']<0 and p['relations'][qid]>20:
+     p['partner']=q['id']; q['partner']=p['id']; self.log(p['name']+' and '+q['name']+' formed a family')
+   elif a=='trade':
+    offer=max(RES,key=lambda r:s[r]); want=max(RES,key=lambda r:q['stock'][r]-s[r])
+    if offer!=want and s[offer]>=2 and q['stock'][want]>=2:
+     s[offer]-=1; q['stock'][offer]+=1; q['stock'][want]-=1; s[want]+=1
+     self.market[want]=min(10,self.market[want]+.02); self.market[offer]=max(.2,self.market[offer]-.01)
+     if 'currency' in p['knowledge']: p['wealth']+=.1; q['wealth']+=.1
+   elif p['age']>=18:
+    if not p['group'] and q['group']: p['group']=q['group']
+    elif not p['group'] and not q['group'] and p['relations'][qid]>5:
+     gid='Clan '+str(p['id']); self.groups[gid]={'leader':p['id'],'law':'Share food','treasury':0,'belief':'Nature','alliances':[]}
+     p['group']=q['group']=gid; self.log(gid+' founded')
+    elif p['group'] and p['group']==q['group']:
+     g=self.groups[p['group']]
+     if self.day%30==0:
+      members=[v for v in others if v['group']==p['group'] and v['alive']]
+      g['leader']=max(members,key=lambda v:sum(v['relations'].values()))['id']; g['law']='Protect shared water' if self.weather=='drought' else 'Share food'
+     if s['food']>5: s['food']-=.1; g['treasury']+=.1
+    elif p['group'] and q['group'] and p['group']!=q['group']:
+     g=self.groups[p['group']]
+     if self.rng.random()<.25 and q['group'] not in g['alliances']: g['alliances'].append(q['group']); self.log(p['group']+' proposed alliance with '+q['group'])
+  if a!='rest': p['energy']=clamp(p['energy']-4)
+ def step(self,advice=None):
+  self.day+=1; people=self.alive(); self.rng.shuffle(people)
+  if self.day%15==1:
+   self.weather=self.rng.choices(['clear','rain','drought','storm'],[6,3,1,1])[0]; self.log('Weather: '+self.weather)
+  for t in self.tiles.values():
+   t['food']=min(30,t['food']+(.025 if self.weather=='drought' else .12))
+   t['wood']=min(30,t['wood']+.035); t['water']=min(100,t['water']+(.02 if self.weather=='drought' else .35))
+  for p in people:
+   if not p['alive']: continue
+   p['age']+=1/365; p['hunger']=clamp(p['hunger']+6); p['thirst']=clamp(p['thirst']+9)
+   choice=(advice or {}).get(p['id'],self.decide(p))
+   self.act(p,choice,people)
+   stress=(p['hunger']>85)+(p['thirst']>85)+(p['energy']<5)
+   p['health']=clamp(p['health']-stress*3+(.6 if not stress else 0))
+   if self.weather=='storm' and self.rng.random()<.003: p['health']=clamp(p['health']-15); self.remember(p,'Injured in storm')
+   if p['health']<=0 or p['age']>90:
+    p['alive']=False; self.deaths+=1; self.log(p['name']+' died')
+  lookup={p['id']:p for p in people}
+  count=len(self.alive())
+  for p in people:
+   q=lookup.get(p['partner'])
+   if count>=500: break
+   if p['alive'] and q and q['alive'] and p['sex']=='F' and 18<=p['age']<=45 and p['health']>75 and q['health']>75 and p['last_birth']+400<self.day and p['stock']['food']>=3 and self.rng.random()<.003:
+    child=self.person(self.next_id,self.rng.choice(['M','F']),p['x'],p['z'],0,[p,q]); self.next_id+=1; self.people.append(child)
+    p['last_birth']=self.day; p['children'].append(child['id']); q['children'].append(child['id']); self.births+=1; count+=1; self.log('Birth: '+child['name'])
+  if self.day%10==0: self.history=(self.history+[{'day':self.day,'population':count,'wealth':sum(p['wealth'] for p in people),'food':round(sum(p['stock']['food'] for p in people),1)}])[-365:]
+ def snapshot(self):
+  alive=self.alive()
+  return {'day':self.day,'weather':self.weather,'population':len(alive),'births':self.births,'deaths':self.deaths,'citizens':alive,'groups':self.groups,'technology':self.tech,'events':self.events[-60:],'buildings':self.buildings,'history':self.history,'lexicon':self.lexicon,'market':self.market,'resources':{k:round(sum(t[k] for t in self.tiles.values()),1) for k in RES},'ai_calls':self.ai_calls,'ai_status':self.ai_status}
+ def save(self,path):
+  data={k:v for k,v in self.__dict__.items() if k!='rng'}
+  data['random_state']=self.rng.getstate()
+  with sqlite3.connect(path) as db:
+   db.execute('CREATE TABLE IF NOT EXISTS saves (id INTEGER PRIMARY KEY, data TEXT NOT NULL)')
+   db.execute('INSERT OR REPLACE INTO saves VALUES (1,?)',(json.dumps(data),))
+ @classmethod
+ def load(cls,path):
+  with sqlite3.connect(path) as db:
+   row=db.execute('SELECT data FROM saves WHERE id=1').fetchone()
+  if not row: raise ValueError('Missing save')
+  data=json.loads(row[0]); state=data.pop('random_state')
+  w=cls.__new__(cls); w.__dict__.update(data); w.rng=random.Random()
+  w.rng.setstate((state[0],tuple(state[1]),state[2])); return w
+
+_lock=threading.RLock()
+_world=None
+_api=Gemini()
+def initialize(path):
+ global _world
+ with _lock:
+  if _world is None:
+   try: _world=World.load(path)
+   except (sqlite3.Error,ValueError): _world=World()
+  return json.dumps(_world.snapshot())
+def reset(path,seed=142):
+ global _world
+ with _lock:
+  _world=World(int(seed)); _world.save(path); return json.dumps(_world.snapshot())
+def tick(path):
+ with _lock:
+  _world.step()
+  if _world.day%5==0: _world.save(path)
+  return json.dumps(_world.snapshot())
+def save(path):
+ with _lock: _world.save(path)
+def configure(key,model,budget):
+ _api.configure(str(key),str(model),int(budget))
+def list_models(key): return json.dumps(_api.models(str(key)))
+def think():
+ with _lock:
+  people=_world.alive()
+  if not people: return
+  p=people[_world.ai_cursor%len(people)]; _world.ai_cursor+=1
+  ident=p['id']; original=_world
+  context={k:p[k] for k in ('name','age','traits','hunger','thirst','energy','stock','knowledge','memory','goal')}
+  context['weather']=_world.weather; context['local_resources']=dict(_world.tile(p))
+ result,status=_api.decide(context,ACTIONS)
+ with _lock:
+  if original is not _world: return
+  _world.ai_status=status; _world.ai_calls=_api.calls
+  if result:
+   target=next((v for v in _world.alive() if v['id']==ident),None)
+   if target:
+    target['goal']=str(result.get('goal','Survive'))[:120]
+    _world.remember(target,'Gemini: '+str(result.get('reason',''))[:150])
+    if result['action'] in ACTIONS: _world.act(target,result['action'],_world.alive())
+def intervene(kind,target,value,path):
+ with _lock:
+  if kind=='weather' and value in ('clear','rain','drought','storm'): _world.weather=value
+  elif kind=='resource' and target in RES:
+   for t in _world.tiles.values(): t[target]=clamp(t[target]+float(value),0,100)
+  elif kind in ('health','food','water'):
+   p=next((p for p in _world.alive() if p['id']==int(target)),None)
+   if p:
+    if kind=='health': p['health']=clamp(float(value))
+    else: p['stock'][kind]=clamp(float(value),0,18)
+  else: return json.dumps(_world.snapshot())
+  _world.log('Observer intervention: '+kind); _world.save(path); return json.dumps(_world.snapshot())
